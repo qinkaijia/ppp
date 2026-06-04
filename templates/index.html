@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>环境监测系统</title>
+<script src="https://cdn.bootcdn.net/ajax/libs/echarts/5.4.3/echarts.min.js" onerror="this.src='https://lf3-cdn-tos.bytecdntp.com/cdn/echarts/5.4.3/echarts.min.js'"></script>
+<script src="https://cdn.bootcdn.net/ajax/libs/socket.io/4.5.4/socket.io.min.js" onerror="this.src='https://lf3-cdn-tos.bytecdntp.com/cdn/socket.io/4.5.4/socket.io.min.js'"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0a0e27;color:#e2e8f0;min-height:100vh;padding:16px}
+.container{max-width:900px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:8px}
+header h1{font-size:24px;background:linear-gradient(90deg,#60a5fa,#a78bfa);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.status{display:flex;align-items:center;gap:6px;font-size:13px;color:#94a3b8}
+.status-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;transition:.3s}
+.status-dot.online{background:#22c55e;box-shadow:0 0 6px #22c55e}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px}
+.card{background:#111936;border:1px solid #1e293b;border-radius:14px;padding:16px;transition:.3s;position:relative;overflow:hidden}
+.card:hover{border-color:#334155;transform:translateY(-1px)}
+.card::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,#60a5fa,#a78bfa);opacity:0;transition:.3s}
+.card:hover::before{opacity:1}
+.card-icon{font-size:22px;margin-bottom:6px}
+.card-label{font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.card-value{font-size:28px;font-weight:700;color:#f8fafc}
+.card-unit{font-size:13px;color:#94a3b8;margin-left:2px}
+.card-sub{font-size:12px;color:#475569;margin-top:4px}
+.temp .card-value{color:#f59e0b}
+.hum .card-value{color:#38bdf8}
+.dist .card-value{color:#a78bfa}
+.alarm-card{background:rgba(239,68,68,.08);border-color:rgba(239,68,68,.3)}
+.alarm-card .card-value{color:#ef4444}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+.pulse{animation:pulse 1.5s infinite}
+.fan-bar{height:5px;background:#1e293b;border-radius:3px;margin-top:8px;overflow:hidden}
+.fan-fill{height:100%;background:linear-gradient(90deg,#22c55e,#4ade80);border-radius:3px;transition:width .5s ease}
+.section{background:#111936;border:1px solid #1e293b;border-radius:14px;padding:16px;margin-bottom:16px}
+.section h2{font-size:16px;color:#cbd5e1;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.chart{height:240px}
+.threshold-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.thr-item{display:flex;flex-direction:column;gap:4px}
+.thr-item label{font-size:12px;color:#94a3b8}
+.thr-item input{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:8px 12px;color:#e2e8f0;font-size:14px;outline:none}
+.thr-item input:focus{border-color:#60a5fa}
+.btn{background:linear-gradient(90deg,#3b82f6,#8b5cf6);border:none;border-radius:8px;padding:8px 20px;color:#fff;font-size:13px;cursor:pointer;transition:.3s;margin-top:8px}
+.btn:hover{opacity:.9;transform:translateY(-1px)}
+.update-time{text-align:center;font-size:11px;color:#475569;margin-top:8px}
+.collapsible{cursor:pointer;user-select:none}
+.collapsible::after{content:" ▼";font-size:10px;color:#64748b}
+.collapsible.active::after{content:" ▲"}
+.collapsible-content{display:none}
+.collapsible-content.show{display:block}
+.hist-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+.hist-table th{text-align:left;padding:8px;color:#94a3b8;border-bottom:1px solid #1e293b;font-weight:500}
+.hist-table td{padding:8px;color:#cbd5e1;border-bottom:1px solid #1e293b}
+.hist-table tr:hover td{background:#0f172a}
+.hist-scroll{max-height:320px;overflow-y:auto;margin-top:8px}
+.hist-scroll::-webkit-scrollbar{width:6px}
+.hist-scroll::-webkit-scrollbar-thumb{background:#334155;border-radius:3px}
+.no-data{text-align:center;color:#475569;padding:20px;font-size:13px}
+.btn-sm{background:#1e293b;border:1px solid #334155;border-radius:6px;padding:6px 14px;color:#e2e8f0;font-size:12px;cursor:pointer;transition:.3s}
+.btn-sm:hover{border-color:#60a5fa;color:#60a5fa}
+@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}header h1{font-size:18px}.hist-table th,.hist-table td{padding:6px 4px;font-size:11px}}
+</style>
+</head>
+<body>
+<div id="libError" style="display:none;background:#3a1212;border:1px solid #7f1d1d;color:#ef4444;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-size:13px">
+  <b>JS 库加载失败</b>：请按 F12 打开控制台查看详情。<br>
+  解决方案：把 <code>echarts.min.js</code> 和 <code>socket.io.min.js</code> 下载到 <code>backend/static/</code> 目录，然后刷新页面。<br>
+  下载链接：<a href="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js" target="_blank" style="color:#f59e0b">echarts</a>
+  <a href="https://cdn.socket.io/4.5.4/socket.io.min.js" target="_blank" style="color:#f59e0b;margin-left:8px">socket.io</a>
+</div>
+<div class="container">
+  <header>
+    <h1>环境监测系统</h1>
+    <div class="status">
+      <span class="status-dot" id="connDot"></span>
+      <span id="connText">连接中...</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card temp">
+      <div class="card-icon">&#x1F321;</div>
+      <div class="card-label">温度</div>
+      <div class="card-value"><span id="t">--</span><span class="card-unit">&#xB0;C</span></div>
+    </div>
+    <div class="card hum">
+      <div class="card-icon">&#x1F4A7;</div>
+      <div class="card-label">湿度</div>
+      <div class="card-value"><span id="h">--</span><span class="card-unit">%</span></div>
+    </div>
+    <div class="card dist">
+      <div class="card-icon">&#x1F4CF;</div>
+      <div class="card-label">距离</div>
+      <div class="card-value"><span id="d">--</span><span class="card-unit" id="du"></span></div>
+    </div>
+    <div class="card" id="motionCard">
+      <div class="card-icon">&#x1F441;</div>
+      <div class="card-label">人体检测</div>
+      <div class="card-value" id="m">--</div>
+      <div class="card-sub" id="motionSub"></div>
+    </div>
+    <div class="card">
+      <div class="card-icon">&#x1F4A8;</div>
+      <div class="card-label">风扇转速</div>
+      <div class="card-value"><span id="f">--</span><span class="card-unit">%</span></div>
+      <div class="fan-bar"><div class="fan-fill" id="fb" style="width:0%"></div></div>
+    </div>
+    <div class="card" id="alarmCard">
+      <div class="card-icon">&#x1F6A8;</div>
+      <div class="card-label">系统状态</div>
+      <div class="card-value" id="a">正常</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>&#x1F4C8; 历史趋势</h2>
+    <div class="chart" id="chartMain"></div>
+  </div>
+
+  <div class="section">
+    <h2 class="collapsible" onclick="toggleThr()">&#x2699; 阈值设置</h2>
+    <div class="collapsible-content" id="thrContent">
+      <div class="threshold-grid">
+        <div class="thr-item"><label>温度阈值 (&#xB0;C)</label><input type="number" id="thrT" value="35" step="0.1"></div>
+        <div class="thr-item"><label>湿度阈值 (%)</label><input type="number" id="thrH" value="80" step="0.1"></div>
+        <div class="thr-item"><label>距离阈值 (cm)</label><input type="number" id="thrD" value="10" step="1"></div>
+        <div class="thr-item"><label>风扇模式</label>
+          <select id="thrFM" style="background:#0f172a;border:1px solid #334155;border-radius:8px;padding:8px 12px;color:#e2e8f0;font-size:14px;outline:none">
+            <option value="0">自动</option>
+            <option value="1">手动</option>
+          </select>
+        </div>
+        <div class="thr-item"><label>风扇转速 (0~100%)</label><input type="range" id="thrFS" min="0" max="100" value="0" style="accent-color:#22c55e"><div style="text-align:center;font-size:12px;color:#94a3b8;margin-top:2px" id="thrFSVal">0%</div></div>
+      </div>
+      <button class="btn" onclick="saveThreshold()">保存阈值</button>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 class="collapsible" onclick="toggleHistory()">&#x1F4CB; 历史记录</h2>
+    <div class="collapsible-content" id="histContent">
+      <button class="btn-sm" onclick="loadHistory()" style="margin-bottom:8px">刷新数据</button>
+      <div class="hist-scroll" id="histTableWrap">
+        <div class="no-data">点击展开查看历史记录</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="update-time" id="updateTime">等待数据...</div>
+</div>
+
+<script>
+const socket = io();
+let chart;
+const historyData = {t:[],h:[],d:[],time:[]};
+const MAX_POINTS = 60;
+
+socket.on('connect',()=>{setConn(true,'已连接')});
+socket.on('disconnect',()=>{setConn(false,'已断开')});
+socket.on('sensor_update',updateData);
+
+function setConn(ok,text){
+  document.getElementById('connDot').classList.toggle('online',ok);
+  document.getElementById('connText').textContent=text;
+}
+
+function updateData(d){
+  document.getElementById('t').textContent = (d.t!==undefined?d.t.toFixed(1):'--');
+  document.getElementById('h').textContent = (d.h!==undefined?d.h.toFixed(1):'--');
+  if(d.d!==undefined && d.d>=0){document.getElementById('d').textContent=d.d;document.getElementById('du').textContent='cm'}
+  else{document.getElementById('d').textContent='ERR';document.getElementById('du').textContent=''}
+  const mc=document.getElementById('motionCard');
+  if(d.m){document.getElementById('m').textContent='检测到';mc.classList.add('temp');mc.classList.remove('off');document.getElementById('motionSub').textContent='有人活动'}
+  else{document.getElementById('m').textContent='无';mc.classList.remove('temp');mc.classList.add('off');document.getElementById('motionSub').textContent=''}
+  document.getElementById('f').textContent=(d.f!==undefined?d.f:'--');
+  document.getElementById('fb').style.width=(d.f!==undefined?Math.min(100,Math.max(0,d.f)):0)+'%';
+  const ac=document.getElementById('alarmCard');
+  const av=document.getElementById('a');
+  if(d.a){av.textContent='报警中';ac.classList.add('alarm-card');av.classList.add('pulse')}
+  else{av.textContent='正常';ac.classList.remove('alarm-card');av.classList.remove('pulse')}
+  document.getElementById('updateTime').textContent='最后更新: '+new Date().toLocaleTimeString('zh-CN');
+
+  // 同步阈值显示（输入框获得焦点时不覆盖，避免打断用户编辑）
+  if(d.tt!==undefined && document.activeElement!==document.getElementById('thrT')){document.getElementById('thrT').value=d.tt}
+  if(d.ht!==undefined && document.activeElement!==document.getElementById('thrH')){document.getElementById('thrH').value=d.ht}
+  if(d.dt!==undefined && document.activeElement!==document.getElementById('thrD')){document.getElementById('thrD').value=d.dt}
+  if(d.fm!==undefined && document.activeElement!==document.getElementById('thrFM')){document.getElementById('thrFM').value=d.fm}
+  if(d.fs!==undefined && document.activeElement!==document.getElementById('thrFS')){document.getElementById('thrFS').value=d.fs;document.getElementById('thrFSVal').textContent=d.fs+'%'}
+
+  // 更新图表
+  const now=new Date().toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  historyData.t.push(d.t||0);historyData.h.push(d.h||0);historyData.d.push(d.d||-1);historyData.time.push(now);
+  if(historyData.time.length>MAX_POINTS){historyData.t.shift();historyData.h.shift();historyData.d.shift();historyData.time.shift()}
+  chart.setOption({xAxis:{data:historyData.time},series:[{data:historyData.t},{data:historyData.h},{data:historyData.d}]});
+}
+
+function initChart(){
+  chart=echarts.init(document.getElementById('chartMain'));
+  chart.setOption({
+    backgroundColor:'transparent',
+    grid:{top:30,right:20,bottom:30,left:45},
+    legend:{data:['温度','湿度','距离'],textStyle:{color:'#94a3b8'},top:0},
+    tooltip:{trigger:'axis'},
+    xAxis:{type:'category',data:[],axisLine:{lineStyle:{color:'#334155'}},axisLabel:{color:'#64748b',fontSize:10}},
+    yAxis:{type:'value',axisLine:{lineStyle:{color:'#334155'}},splitLine:{lineStyle:{color:'#1e293b'}},axisLabel:{color:'#64748b',fontSize:10}},
+    series:[
+      {name:'温度',type:'line',smooth:true,data:[],lineStyle:{color:'#f59e0b'},itemStyle:{color:'#f59e0b'},showSymbol:false},
+      {name:'湿度',type:'line',smooth:true,data:[],lineStyle:{color:'#38bdf8'},itemStyle:{color:'#38bdf8'},showSymbol:false},
+      {name:'距离',type:'line',smooth:true,data:[],lineStyle:{color:'#a78bfa'},itemStyle:{color:'#a78bfa'},showSymbol:false}
+    ]
+  });
+}
+
+function toggleThr(){
+  document.getElementById('thrContent').classList.toggle('show');
+  event.target.classList.toggle('active');
+}
+
+function toggleHistory(){
+  document.getElementById('histContent').classList.toggle('show');
+  event.target.classList.toggle('active');
+  if(document.getElementById('histContent').classList.contains('show')) loadHistory();
+}
+
+function loadHistory(){
+  const wrap=document.getElementById('histTableWrap');
+  wrap.innerHTML='<div class="no-data">加载中...</div>';
+  fetch('/api/history?limit=200')
+    .then(r=>r.json())
+    .then(data=>{
+      if(!data||data.length===0){wrap.innerHTML='<div class="no-data">暂无历史记录</div>';return}
+      let html='<table class="hist-table"><thead><tr><th>时间</th><th>温度</th><th>湿度</th><th>距离</th><th>人体</th><th>风扇</th><th>报警</th></tr></thead><tbody>';
+      data.slice().reverse().forEach(d=>{
+        const ts=new Date(d.timestamp).toLocaleString('zh-CN');
+        const motion=d.m?'有':'无';
+        const alarm=d.a?'<span style="color:#ef4444">报警</span>':'正常';
+        html+=`<tr><td>${ts}</td><td>${d.t!==undefined?d.t.toFixed(1):'--'}</td><td>${d.h!==undefined?d.h.toFixed(1):'--'}</td><td>${d.d>=0?d.d+'cm':'ERR'}</td><td>${motion}</td><td>${d.f||0}%</td><td>${alarm}</td></tr>`;
+      });
+      html+='</tbody></table>';
+      wrap.innerHTML=html;
+    })
+    .catch(e=>{wrap.innerHTML='<div class="no-data">加载失败: '+e+'</div>'});
+}
+
+document.getElementById('thrFS').addEventListener('input',function(){
+  document.getElementById('thrFSVal').textContent=this.value+'%';
+});
+
+function saveThreshold(){
+  const data={
+    t:parseFloat(document.getElementById('thrT').value),
+    h:parseFloat(document.getElementById('thrH').value),
+    d:parseInt(document.getElementById('thrD').value),
+    fm:parseInt(document.getElementById('thrFM').value),
+    fs:parseInt(document.getElementById('thrFS').value)
+  };
+  fetch('/api/threshold',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+    .then(r=>r.json()).then(d=>alert('阈值已保存: '+JSON.stringify(d.thresholds)))
+    .catch(e=>alert('保存失败: '+e));
+}
+
+// 加载历史数据
+fetch('/api/history?limit=60')
+  .then(r=>r.json())
+  .then(data=>{
+    data.forEach(d=>{
+      const t=new Date(d.timestamp).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      historyData.t.push(d.t);historyData.h.push(d.h);historyData.d.push(d.d);historyData.time.push(t);
+    });
+    initChart();
+  })
+  .catch(()=>initChart());
+
+window.addEventListener('resize',()=>chart&&chart.resize());
+
+// 检测库是否加载成功
+setTimeout(function(){
+  var ok=true;
+  if(typeof echarts==='undefined'){ok=false;console.error('ECharts 未加载');}
+  if(typeof io==='undefined'){ok=false;console.error('Socket.IO 未加载');}
+  if(!ok) document.getElementById('libError').style.display='block';
+},5000);
+</script>
+</body>
+</html>
